@@ -1,0 +1,1427 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบบันทึกงานซ่อมบำรุงประจำวัน (Daily Maintenance Log)</title>
+
+    <!-- Google Fonts: Prompt -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Supabase JS v2 via CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <!-- Lucide Icons via CDN -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- ตั้งค่าฟอนต์เริ่มต้นของ Tailwind เป็น Prompt -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Prompt', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            font-family: 'Prompt', sans-serif;
+            background-color: #f8fafc;
+            color: #1e293b;
+        }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+
+        /* รูปแบบสำหรับการพิมพ์รายงาน (@media print) */
+        @media print {
+            body {
+                background-color: #ffffff !important;
+                color: #000000 !important;
+                font-size: 11px !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            .print-only {
+                display: block !important;
+            }
+            .print-inline {
+                display: inline !important;
+            }
+            .print-table-wrapper {
+                box-shadow: none !important;
+                border: none !important;
+                overflow: visible !important;
+                border-radius: 0 !important;
+            }
+            table {
+                width: 100% !important;
+                border-collapse: collapse !important;
+            }
+            th, td {
+                border: 1px solid #94a3b8 !important;
+                padding: 6px 8px !important;
+                font-size: 10.5px !important;
+                vertical-align: top !important;
+            }
+            th {
+                background-color: #f1f5f9 !important;
+                color: #0f172a !important;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+            .print-badge {
+                border: 1px solid #64748b !important;
+                background: transparent !important;
+                color: #000000 !important;
+                padding: 1px 5px !important;
+            }
+            @page {
+                size: A4 landscape;
+                margin: 12mm;
+            }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- ==================== DEMO MODE BANNER (แสดงเมื่อยังไม่ได้ตั้งค่า Supabase) ==================== -->
+    <div id="demoBanner" class="hidden bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs sm:text-sm no-print">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-center sm:justify-between gap-2">
+            <div class="flex items-center gap-2 font-medium">
+                <i data-lucide="flask-conical" class="w-4 h-4 text-amber-600 shrink-0"></i>
+                <span>โหมดทดลองใช้ในเครื่อง (ยังไม่ได้เชื่อมต่อ Supabase) — ข้อมูลเก็บชั่วคราวในเบราว์เซอร์</span>
+            </div>
+            <span class="text-xs text-amber-700 bg-amber-100 px-2.5 py-0.5 rounded-full">
+                แก้คีย์ 2 บรรทัดในไฟล์เพื่อเปิดระบบออนไลน์
+            </span>
+        </div>
+    </div>
+
+    <!-- ==================== CONNECTION ERROR BANNER (แสดงเมื่อเชื่อมต่อ Supabase ไม่สำเร็จ) ==================== -->
+    <div id="errorBanner" class="hidden bg-red-50 border-b border-red-200 text-red-900 px-4 py-3 text-xs sm:text-sm no-print">
+        <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-start gap-2.5">
+                <i data-lucide="alert-triangle" class="w-5 h-5 text-red-600 shrink-0 mt-0.5"></i>
+                <div>
+                    <p class="font-semibold text-red-800">ไม่สามารถเชื่อมต่อฐานข้อมูล Supabase ได้</p>
+                    <p id="errorBannerMessage" class="text-red-700 mt-0.5">
+                        กรุณาตรวจสอบว่าใส่ SUPABASE_URL และ SUPABASE_ANON_KEY ครบถ้วน รวมถึงกด Run SQL สร้างตาราง maintenance_logs แล้วหรือยัง
+                    </p>
+                </div>
+            </div>
+            <button onclick="fetchJobs()" class="inline-flex items-center justify-center gap-1.5 bg-red-600 hover:bg-red-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-medium shrink-0 transition">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                <span>ลองเชื่อมต่อใหม่</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- ==================== HEADER ==================== -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm no-print">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <!-- โลโก้ ชื่อระบบ และป้ายสถานะการเชื่อมต่อ -->
+                <div class="flex items-start sm:items-center gap-3.5">
+                    <div class="bg-blue-600 text-white p-2.5 rounded-2xl shadow-sm shrink-0">
+                        <i data-lucide="wrench" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h1 class="text-lg sm:text-2xl font-bold text-slate-800 tracking-tight">
+                                ระบบบันทึกงานซ่อมบำรุงประจำวัน
+                            </h1>
+                            <!-- ป้ายสถานะออนไลน์ (Supabase Real-time) -->
+                            <span id="onlineBadge" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <span class="relative flex h-2.5 w-2.5">
+                                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                                    <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                                </span>
+                                ออนไลน์ (Supabase Real-time)
+                            </span>
+                            <!-- ป้ายสถานะโหมดทดลอง -->
+                            <span id="demoBadge" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                                <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+                                โหมดทดลองใช้
+                            </span>
+                        </div>
+                        <p class="text-xs sm:text-sm text-slate-500 flex items-center gap-1.5 mt-1">
+                            <i data-lucide="calendar" class="w-4 h-4 text-blue-500"></i>
+                            <span id="currentDateDisplay">กำลังโหลดวันที่...</span>
+                        </p>
+                    </div>
+                </div>
+
+                <!-- ปุ่มคำสั่งหลัก -->
+                <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+                    <button onclick="openModal()" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2.5 rounded-xl shadow-sm transition active:scale-95 text-sm">
+                        <i data-lucide="plus" class="w-4 h-4"></i>
+                        <span>บันทึกงานใหม่</span>
+                    </button>
+                    <button onclick="exportToCSV()" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-4 py-2.5 rounded-xl shadow-sm transition active:scale-95 text-sm">
+                        <i data-lucide="download" class="w-4 h-4"></i>
+                        <span>ส่งออก CSV</span>
+                    </button>
+                    <button onclick="printReport()" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 bg-slate-700 hover:bg-slate-800 text-white font-medium px-4 py-2.5 rounded-xl shadow-sm transition active:scale-95 text-sm">
+                        <i data-lucide="printer" class="w-4 h-4"></i>
+                        <span>พิมพ์รายงาน</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- ==================== PRINT HEADER (แสดงเฉพาะตอนสั่งพิมพ์) ==================== -->
+    <div class="hidden print-only mb-5 text-center border-b-2 border-slate-800 pb-3">
+        <h1 class="text-xl font-bold text-slate-900">รายงานบันทึกงานซ่อมบำรุงประจำวัน (Daily Maintenance Log)</h1>
+        <p id="printMetaDate" class="text-xs text-slate-600 mt-1"></p>
+        <div id="printMetaSummary" class="flex flex-wrap justify-center gap-4 mt-2 text-xs font-medium text-slate-800"></div>
+    </div>
+
+    <!-- ==================== MAIN CONTENT ==================== -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- 1. แดชบอร์ดสรุปภาพรวม -->
+        <section class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 no-print">
+            <!-- งานทั้งหมด -->
+            <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs sm:text-sm font-medium text-slate-500">งานทั้งหมด</span>
+                    <div class="p-2 bg-blue-50 text-blue-600 rounded-xl">
+                        <i data-lucide="clipboard-list" class="w-5 h-5"></i>
+                    </div>
+                </div>
+                <div class="mt-3">
+                    <span id="statTotal" class="text-2xl sm:text-3xl font-bold text-slate-800">0</span>
+                    <span class="text-xs text-slate-400 ml-1">รายการ</span>
+                </div>
+            </div>
+
+            <!-- รอดำเนินการ -->
+            <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs sm:text-sm font-medium text-slate-500">รอดำเนินการ</span>
+                    <div class="p-2 bg-amber-50 text-amber-600 rounded-xl">
+                        <i data-lucide="clock" class="w-5 h-5"></i>
+                    </div>
+                </div>
+                <div class="mt-3">
+                    <span id="statPending" class="text-2xl sm:text-3xl font-bold text-amber-600">0</span>
+                    <span class="text-xs text-slate-400 ml-1">รายการ</span>
+                </div>
+            </div>
+
+            <!-- กำลังดำเนินการ -->
+            <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs sm:text-sm font-medium text-slate-500">กำลังดำเนินการ</span>
+                    <div class="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+                        <i data-lucide="settings" class="w-5 h-5"></i>
+                    </div>
+                </div>
+                <div class="mt-3">
+                    <span id="statInProgress" class="text-2xl sm:text-3xl font-bold text-indigo-600">0</span>
+                    <span class="text-xs text-slate-400 ml-1">รายการ</span>
+                </div>
+            </div>
+
+            <!-- เสร็จสิ้น -->
+            <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs sm:text-sm font-medium text-slate-500">เสร็จสิ้น</span>
+                    <div class="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
+                        <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+                    </div>
+                </div>
+                <div class="mt-3">
+                    <span id="statCompleted" class="text-2xl sm:text-3xl font-bold text-emerald-600">0</span>
+                    <span class="text-xs text-slate-400 ml-1">รายการ</span>
+                </div>
+            </div>
+
+            <!-- เวลารวมที่ใช้ซ่อม -->
+            <div class="col-span-2 lg:col-span-1 bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs sm:text-sm font-medium text-slate-500">เวลารวมที่ใช้ซ่อม</span>
+                    <div class="p-2 bg-purple-50 text-purple-600 rounded-xl">
+                        <i data-lucide="timer" class="w-5 h-5"></i>
+                    </div>
+                </div>
+                <div class="mt-3">
+                    <span id="statTotalMins" class="text-xl sm:text-2xl font-bold text-purple-700">0 นาที</span>
+                    <p id="statTotalHours" class="text-xs text-slate-500 mt-0.5">(0 ชม. 0 นาที)</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. ช่องค้นหาและตัวกรอง -->
+        <section class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm no-print">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                <!-- ค้นหาคำสำคัญ -->
+                <div class="lg:col-span-4">
+                    <label for="searchInput" class="block text-xs font-medium text-slate-600 mb-1.5">ค้นหาข้อมูล</label>
+                    <div class="relative">
+                        <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                        <input type="text" id="searchInput" oninput="renderTable()" placeholder="ชื่อเครื่องจักร, อาการ, ช่าง, แผนก..."
+                            class="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition">
+                    </div>
+                </div>
+
+                <!-- กรองตามวันที่ -->
+                <div class="lg:col-span-2">
+                    <label for="filterDate" class="block text-xs font-medium text-slate-600 mb-1.5">วันที่</label>
+                    <input type="date" id="filterDate" onchange="renderTable()"
+                        class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition">
+                </div>
+
+                <!-- กรองตามสถานะ -->
+                <div class="lg:col-span-2">
+                    <label for="filterStatus" class="block text-xs font-medium text-slate-600 mb-1.5">สถานะ</label>
+                    <select id="filterStatus" onchange="renderTable()"
+                        class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white transition">
+                        <option value="">ทุกสถานะ</option>
+                        <option value="รอดำเนินการ">รอดำเนินการ</option>
+                        <option value="กำลังดำเนินการ">กำลังดำเนินการ</option>
+                        <option value="เสร็จสิ้น">เสร็จสิ้น</option>
+                    </select>
+                </div>
+
+                <!-- กรองตามประเภทงาน -->
+                <div class="lg:col-span-2">
+                    <label for="filterWorkType" class="block text-xs font-medium text-slate-600 mb-1.5">ประเภทงาน</label>
+                    <select id="filterWorkType" onchange="renderTable()"
+                        class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white transition">
+                        <option value="">ทุกประเภทงาน</option>
+                        <option value="ซ่อมฉุกเฉิน (CM)">ซ่อมฉุกเฉิน (CM)</option>
+                        <option value="บำรุงรักษาเชิงป้องกัน (PM)">บำรุงรักษาเชิงป้องกัน (PM)</option>
+                        <option value="ตรวจเช็กประจำวัน">ตรวจเช็กประจำวัน</option>
+                        <option value="ปรับตั้ง/สอบเทียบ">ปรับตั้ง/สอบเทียบ</option>
+                    </select>
+                </div>
+
+                <!-- ปุ่มล้างตัวกรอง -->
+                <div class="lg:col-span-2">
+                    <button onclick="resetFilters()" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition">
+                        <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                        <span>ล้างตัวกรอง</span>
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. ตารางแสดงรายการงานซ่อมบำรุง -->
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden print-table-wrapper">
+            <div class="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 no-print">
+                <h2 class="text-base font-semibold text-slate-800 flex items-center gap-2">
+                    <i data-lucide="list-checks" class="w-5 h-5 text-blue-600"></i>
+                    <span>รายการบันทึกงานซ่อมบำรุง</span>
+                </h2>
+                <div class="flex items-center gap-2">
+                    <span id="loadingIndicator" class="hidden inline-flex items-center gap-1.5 text-xs text-blue-600 bg-blue-50 px-2.5 py-1 rounded-full">
+                        <i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i>
+                        กำลังซิงค์ข้อมูล...
+                    </span>
+                    <span id="recordCountLabel" class="text-xs font-medium text-slate-600 bg-slate-100 px-3 py-1 rounded-full">
+                        แสดง 0 รายการ
+                    </span>
+                </div>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                            <th class="py-3.5 px-4 whitespace-nowrap">วันที่ / เวลา</th>
+                            <th class="py-3.5 px-4 min-w-[160px]">เครื่องจักร / แผนก</th>
+                            <th class="py-3.5 px-4 whitespace-nowrap">ประเภทงาน</th>
+                            <th class="py-3.5 px-4 min-w-[230px]">อาการที่พบ / การดำเนินการและอะไหล่</th>
+                            <th class="py-3.5 px-4 whitespace-nowrap">ช่างผู้รับผิดชอบ</th>
+                            <th class="py-3.5 px-4 text-center whitespace-nowrap">เวลา (นาที)</th>
+                            <th class="py-3.5 px-4 whitespace-nowrap">สถานะ</th>
+                            <th class="py-3.5 px-4 text-right whitespace-nowrap no-print">จัดการ</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tableBody" class="divide-y divide-slate-200 text-sm">
+                        <!-- แถวข้อมูลจะถูกสร้างด้วย JavaScript -->
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- กรณีไม่มีข้อมูลในฐานข้อมูลเลย หรือค้นหาไม่พบ -->
+            <div id="emptyState" class="hidden py-12 px-4 text-center">
+                <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 mb-3">
+                    <i data-lucide="inbox" class="w-7 h-7"></i>
+                </div>
+                <h3 id="emptyTitle" class="text-base font-semibold text-slate-700">ยังไม่มีรายการงานซ่อมบำรุง</h3>
+                <p id="emptyDesc" class="text-sm text-slate-500 mt-1">กดปุ่ม "+ บันทึกงานใหม่" เพื่อเริ่มบันทึกข้อมูล</p>
+                <!-- ปุ่มเพิ่มข้อมูลตัวอย่าง 4 รายการ (แสดงเมื่อฐานข้อมูลออนไลน์ว่างเปล่า) -->
+                <div id="seedDataContainer" class="hidden mt-5">
+                    <button id="seedDataBtn" onclick="insertSampleDataToSupabase()" class="inline-flex items-center gap-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-medium px-4 py-2.5 rounded-xl text-sm transition active:scale-95">
+                        <i data-lucide="sparkles" class="w-4 h-4"></i>
+                        <span>เพิ่มข้อมูลตัวอย่าง 4 รายการ</span>
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== PRINT SIGNATURE BLOCK (แสดงเฉพาะตอนสั่งพิมพ์) ==================== -->
+        <div class="hidden print-only mt-10 pt-4">
+            <div class="grid grid-cols-2 gap-12 text-center text-xs">
+                <div>
+                    <p class="mb-9">ลงชื่อ ........................................................................</p>
+                    <p class="font-semibold">(........................................................................)</p>
+                    <p class="text-slate-600 mt-1">ผู้บันทึกข้อมูล / ช่างซ่อมบำรุง</p>
+                    <p class="text-slate-500 mt-1">วันที่ ........../........../..........</p>
+                </div>
+                <div>
+                    <p class="mb-9">ลงชื่อ ........................................................................</p>
+                    <p class="font-semibold">(........................................................................)</p>
+                    <p class="text-slate-600 mt-1">หัวหน้างาน / ผู้ตรวจสอบอนุมัติ</p>
+                    <p class="text-slate-500 mt-1">วันที่ ........../........../..........</p>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-400 no-print mt-auto">
+        ระบบบันทึกงานซ่อมบำรุงประจำวัน • รองรับการใช้งานออนไลน์แบบ Real-time บน Vercel + Supabase
+    </footer>
+
+    <!-- ==================== MODAL เพิ่ม / แก้ไขข้อมูล ==================== -->
+    <div id="jobModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 overflow-y-auto no-print">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-2xl my-8 overflow-hidden">
+            <!-- Modal Header -->
+            <div class="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <h3 id="modalTitle" class="text-lg font-semibold text-slate-800 flex items-center gap-2">
+                    <i data-lucide="file-plus" class="w-5 h-5 text-blue-600"></i>
+                    <span>บันทึกงานซ่อมบำรุงใหม่</span>
+                </h3>
+                <button type="button" onclick="closeModal()" class="text-slate-400 hover:text-slate-600 p-1.5 rounded-xl hover:bg-slate-200 transition">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- Modal Form -->
+            <form id="maintenanceForm" onsubmit="handleFormSubmit(event)" class="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+                <input type="hidden" id="jobId">
+
+                <!-- แถวที่ 1: วันที่ & เวลา -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label for="logDate" class="block text-sm font-medium text-slate-700 mb-1">วันที่ <span class="text-red-500">*</span></label>
+                        <input type="date" id="logDate" required class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                    <div>
+                        <label for="logTime" class="block text-sm font-medium text-slate-700 mb-1">เวลา <span class="text-red-500">*</span></label>
+                        <input type="time" id="logTime" required class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                </div>
+
+                <!-- แถวที่ 2: เครื่องจักร & แผนก -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label for="machine" class="block text-sm font-medium text-slate-700 mb-1">ชื่อเครื่องจักร / อุปกรณ์ <span class="text-red-500">*</span></label>
+                        <input type="text" id="machine" required placeholder="เช่น MC-01 เครื่องกลึง CNC" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                    <div>
+                        <label for="department" class="block text-sm font-medium text-slate-700 mb-1">แผนก / พื้นที่ <span class="text-red-500">*</span></label>
+                        <input type="text" id="department" required placeholder="เช่น ไลน์ผลิต 1, อาคารคลังสินค้า" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                </div>
+
+                <!-- แถวที่ 3: ประเภทงาน & สถานะ -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label for="workType" class="block text-sm font-medium text-slate-700 mb-1">ประเภทงาน <span class="text-red-500">*</span></label>
+                        <select id="workType" required class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none bg-white">
+                            <option value="ซ่อมฉุกเฉิน (CM)">ซ่อมฉุกเฉิน (CM)</option>
+                            <option value="บำรุงรักษาเชิงป้องกัน (PM)">บำรุงรักษาเชิงป้องกัน (PM)</option>
+                            <option value="ตรวจเช็กประจำวัน">ตรวจเช็กประจำวัน</option>
+                            <option value="ปรับตั้ง/สอบเทียบ">ปรับตั้ง/สอบเทียบ</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="status" class="block text-sm font-medium text-slate-700 mb-1">สถานะงาน <span class="text-red-500">*</span></label>
+                        <select id="status" required class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none bg-white">
+                            <option value="รอดำเนินการ">รอดำเนินการ</option>
+                            <option value="กำลังดำเนินการ">กำลังดำเนินการ</option>
+                            <option value="เสร็จสิ้น">เสร็จสิ้น</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- แถวที่ 4: อาการที่พบ / รายละเอียดงาน -->
+                <div>
+                    <label for="issue" class="block text-sm font-medium text-slate-700 mb-1">อาการที่พบ / รายละเอียดงาน <span class="text-red-500">*</span></label>
+                    <textarea id="issue" rows="3" required placeholder="ระบุอาการผิดปกติ สาเหตุเบื้องต้น หรือรายละเอียดงานที่ตรวจพบ..." class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"></textarea>
+                </div>
+
+                <!-- แถวที่ 5: การดำเนินการ / อะไหล่ที่ใช้ -->
+                <div>
+                    <label for="actionTaken" class="block text-sm font-medium text-slate-700 mb-1">การดำเนินการ / อะไหล่ที่ใช้</label>
+                    <textarea id="actionTaken" rows="2" placeholder="เช่น เปลี่ยนซีลกระบอกสูบ 1 ชุด, เติมน้ำมันไฮดรอลิก 5 ลิตร..." class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"></textarea>
+                </div>
+
+                <!-- แถวที่ 6: ช่างผู้รับผิดชอบ & เวลาซ่อม -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label for="technician" class="block text-sm font-medium text-slate-700 mb-1">ช่างผู้รับผิดชอบ <span class="text-red-500">*</span></label>
+                        <input type="text" id="technician" required placeholder="เช่น ช่างสมชาย" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                    <div>
+                        <label for="durationMins" class="block text-sm font-medium text-slate-700 mb-1">เวลาที่ใช้ซ่อม (นาที)</label>
+                        <input type="number" id="durationMins" min="0" value="0" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                </div>
+
+                <!-- ปุ่มบันทึกและยกเลิก -->
+                <div class="pt-4 border-t border-slate-200 flex items-center justify-end gap-3">
+                    <button type="button" onclick="closeModal()" class="px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition">
+                        ยกเลิก
+                    </button>
+                    <button type="submit" id="saveSubmitBtn" class="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-sm transition">
+                        <i data-lucide="save" class="w-4 h-4"></i>
+                        <span>บันทึกข้อมูล</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ==================== MODAL ยืนยันการลบ (แทน confirm ของเบราว์เซอร์) ==================== -->
+    <div id="deleteModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 no-print">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 text-center">
+            <div class="w-12 h-12 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-4">
+                <i data-lucide="trash-2" class="w-6 h-6"></i>
+            </div>
+            <h3 class="text-lg font-semibold text-slate-800">ยืนยันการลบรายการ?</h3>
+            <p id="deleteModalText" class="text-sm text-slate-500 mt-2">
+                คุณต้องการลบรายการงานซ่อมบำรุงนี้ใช่หรือไม่ ข้อมูลที่ลบจะไม่สามารถกู้คืนได้
+            </p>
+            <div class="mt-6 flex items-center justify-center gap-3">
+                <button type="button" onclick="closeDeleteModal()" class="px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition">
+                    ยกเลิก
+                </button>
+                <button type="button" id="confirmDeleteBtn" onclick="confirmDelete()" class="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-sm transition">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                    <span>ลบรายการ</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== TOAST NOTIFICATION ==================== -->
+    <div id="toast" class="fixed bottom-5 right-5 z-50 transform translate-y-24 opacity-0 transition-all duration-300 pointer-events-none no-print">
+        <div class="bg-slate-800 text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 text-sm font-medium max-w-sm">
+            <i id="toastIcon" data-lucide="check-circle" class="w-5 h-5 text-emerald-400 shrink-0"></i>
+            <span id="toastMessage">บันทึกข้อมูลเรียบร้อยแล้ว</span>
+        </div>
+    </div>
+
+    <!-- ==================== JAVASCRIPT LOGIC ==================== -->
+    <script>
+        // ========================================================
+        // ตั้งค่าการเชื่อมต่อ SUPABASE (แก้แค่ 2 บรรทัดนี้เท่านั้น!)
+        // ========================================================
+        const SUPABASE_URL = 'https://tsxfpuwzydsfpfexljrs.supabase.co/rest/v1/';
+        const SUPABASE_ANON_KEY = 'sb_publishable_A2E_C4itoTKhsRwAU0Nq2Q_DDUqXsLU';
+        // ========================================================
+
+        // ชื่อตารางใน Supabase และ Key สำหรับเก็บข้อมูลในโหมดทดลอง (LocalStorage)
+        const TABLE_NAME = 'maintenance_logs';
+        const DEMO_STORAGE_KEY = 'maintenance_logs_demo_v2';
+
+        // ตรวจสอบว่าผู้ใช้ใส่ค่า Supabase URL และ Key แล้วหรือยัง
+        const isSupabaseConfigured = Boolean(
+            SUPABASE_URL &&
+            SUPABASE_ANON_KEY &&
+            SUPABASE_URL.startsWith('http') &&
+            !SUPABASE_URL.includes('วาง_PROJECT_URL_ตรงนี้') &&
+            !SUPABASE_ANON_KEY.includes('วาง_ANON_PUBLIC_KEY_ตรงนี้')
+        );
+
+        // สร้างตัวแปรเชื่อมต่อ Supabase (ห้ามตั้งชื่อตัวแปรซ้ำคำว่า supabase)
+        let supabaseClient = null;
+        if (isSupabaseConfigured && typeof window.supabase !== 'undefined') {
+            supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        }
+
+        // ตัวแปรเก็บสถานะข้อมูลภายในหน้าเว็บ
+        let allJobs = [];
+        let deleteTargetId = null;
+        let lastLocalMutationTime = 0; // ใช้กันแจ้งเตือน Real-time ซ้ำตอนเราเพิ่งกดบันทึกเอง
+
+        /**
+         * เรียกสร้างไอคอน Lucide อย่างปลอดภัย
+         */
+        function refreshIcons() {
+            if (window.lucide) {
+                window.lucide.createIcons();
+            }
+        }
+
+        /**
+         * คืนค่าวันที่ปัจจุบันในรูปแบบ YYYY-MM-DD (เวลาท้องถิ่น)
+         */
+        function getTodayISO() {
+            const now = new Date();
+            const offset = now.getTimezoneOffset() * 60000;
+            return new Date(now.getTime() - offset).toISOString().split('T')[0];
+        }
+
+        /**
+         * คืนค่าเวลาปัจจุบันในรูปแบบ HH:MM
+         */
+        function getCurrentTime() {
+            const now = new Date();
+            return now.toTimeString().slice(0, 5);
+        }
+
+        /**
+         * แปลงวันที่ YYYY-MM-DD เป็นรูปแบบภาษาไทย เช่น 2 ธ.ค. 2569
+         */
+        function formatThaiDate(dateStr) {
+            if (!dateStr) return '-';
+            const parts = dateStr.split('-');
+            if (parts.length !== 3) return dateStr;
+            const year = parseInt(parts[0], 10) + 543;
+            const months = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+            const month = months[parseInt(parts[1], 10) - 1] || '';
+            const day = parseInt(parts[2], 10);
+            return `${day} ${month} ${year}`;
+        }
+
+        /**
+         * แสดงวันที่ปัจจุบันแบบเต็มบน Header
+         */
+        function displayCurrentDate() {
+            const now = new Date();
+            const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+            document.getElementById('currentDateDisplay').textContent = now.toLocaleDateString('th-TH', options);
+        }
+
+        /**
+         * ป้องกัน XSS เมื่อนำข้อความมาแสดงผลใน HTML
+         */
+        function escapeHTML(str) {
+            if (str === null || str === undefined) return '';
+            return String(str).replace(/[&<>'"]/g, tag => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                "'": '&#39;',
+                '"': '&quot;'
+            }[tag]));
+        }
+
+        /**
+         * สร้างข้อมูลตัวอย่าง 4 รายการ (ใช้ชื่อคอลัมน์ตรงกับตาราง maintenance_logs)
+         */
+        function getSampleRecords(includeIds = false) {
+            const today = getTodayISO();
+            const records = [
+                {
+                    log_date: today,
+                    log_time: '08:30',
+                    machine: 'MC-04 เครื่องปั๊มไฮดรอลิก 100 ตัน',
+                    department: 'ไลน์ผลิต 2',
+                    work_type: 'ซ่อมฉุกเฉิน (CM)',
+                    issue: 'น้ำมันไฮดรอลิกรั่วซึมบริเวณซีลกระบอกสูบหลัก แรงดันตกขณะขึ้นรูปชิ้นงาน',
+                    action_taken: 'ถอดเปลี่ยนชุดซีลเบอร์ HS-100 (1 ชุด) และเติมน้ำมันไฮดรอลิก #68 จำนวน 5 ลิตร พร้อมทดสอบแรงดันปกติ',
+                    technician: 'ช่างสมชาย',
+                    duration_mins: 95,
+                    status: 'เสร็จสิ้น'
+                },
+                {
+                    log_date: today,
+                    log_time: '10:00',
+                    machine: 'AC-12 เครื่องปรับอากาศ Chiller',
+                    department: 'อาคารสำนักงานชั้น 2',
+                    work_type: 'บำรุงรักษาเชิงป้องกัน (PM)',
+                    issue: 'ตรวจเช็กตามแผนบำรุงรักษาประจำเดือน ทำความสะอาดฟิลเตอร์และคอยล์เย็น',
+                    action_taken: 'ล้างฟิลเตอร์ ฉีดน้ำยาล้างคอยล์ วัดกระแสคอมเพรสเซอร์และแรงดันน้ำยาอยู่ในเกณฑ์ปกติ',
+                    technician: 'ช่างวิชัย',
+                    duration_mins: 60,
+                    status: 'เสร็จสิ้น'
+                },
+                {
+                    log_date: today,
+                    log_time: '13:15',
+                    machine: 'CV-02 สายพานลำเลียงบรรจุภัณฑ์',
+                    department: 'แผนกแพ็กกิ้ง',
+                    work_type: 'ซ่อมฉุกเฉิน (CM)',
+                    issue: 'มอเตอร์ขับสายพานมีเสียงดังผิดปกติและอุณหภูมิตัวเรือนสูงกว่าปกติ',
+                    action_taken: 'ตรวจพบลูกปืนมอเตอร์แตก กำลังดำเนินการถอดเปลี่ยนลูกปืน 6205-2RS จำนวน 2 ตลับ',
+                    technician: 'ช่างธนาวุฒิ',
+                    duration_mins: 45,
+                    status: 'กำลังดำเนินการ'
+                },
+                {
+                    log_date: today,
+                    log_time: '14:40',
+                    machine: 'SC-05 เครื่องชั่งน้ำหนักดิจิทัล',
+                    department: 'คลังวัตถุดิบ',
+                    work_type: 'ปรับตั้ง/สอบเทียบ',
+                    issue: 'ค่าน้ำหนักคลาดเคลื่อนประมาณ 0.5 กก. จากตุ้มน้ำหนักมาตรฐาน รอเข้าดำเนินการสอบเทียบ',
+                    action_taken: 'เตรียมตุ้มน้ำหนักมาตรฐาน 20 กก. และนัดหยุดใช้งานช่วงพักกะ',
+                    technician: 'ช่างเอกชัย',
+                    duration_mins: 0,
+                    status: 'รอดำเนินการ'
+                }
+            ];
+
+            if (includeIds) {
+                return records.map((item, idx) => ({ id: idx + 1, ...item }));
+            }
+            return records;
+        }
+
+        /**
+         * แสดง/ซ่อนแถบแจ้งเตือนข้อผิดพลาดการเชื่อมต่อ Supabase
+         */
+        function showConnectionError(detailMessage = '') {
+            const banner = document.getElementById('errorBanner');
+            const msgEl = document.getElementById('errorBannerMessage');
+            let friendlyMsg = 'กรุณาตรวจสอบว่าใส่ค่า SUPABASE_URL และ SUPABASE_ANON_KEY ครบถูกต้อง รวมถึงกด Run SQL สร้างตาราง maintenance_logs และเปิดสิทธิ์การเข้าถึง (RLS Policy) แล้วหรือยัง';
+
+            if (detailMessage) {
+                if (detailMessage.includes('relation') || detailMessage.includes('does not exist') || detailMessage.includes('42P01')) {
+                    friendlyMsg = 'ไม่พบตาราง "maintenance_logs" ในฐานข้อมูล — กรุณาคัดลอกโค้ด SQL ไปกด Run ในเมนู SQL Editor ของ Supabase ก่อนครับ';
+                } else if (detailMessage.includes('row-level security') || detailMessage.includes('permission denied') || detailMessage.includes('42501')) {
+                    friendlyMsg = 'ฐานข้อมูลติดสิทธิ์ความปลอดภัย (RLS) — กรุณารันคำสั่ง SQL สร้าง Policy เปิดสิทธิ์ให้เข้าถึงตาราง maintenance_logs ครับ';
+                } else if (detailMessage.includes('Invalid API key') || detailMessage.includes('JWT') || detailMessage.includes('Failed to fetch')) {
+                    friendlyMsg = 'เชื่อมต่อไม่สำเร็จ — กรุณาตรวจสอบว่าคัดลอก Project URL และ Anon Public Key จาก Supabase มาวางครบทุกตัวอักษรโดยไม่มีช่องว่างเกิน';
+                } else {
+                    friendlyMsg += ` (รายละเอียด: ${detailMessage})`;
+                }
+            }
+
+            msgEl.textContent = friendlyMsg;
+            banner.classList.remove('hidden');
+        }
+
+        function hideConnectionError() {
+            document.getElementById('errorBanner').classList.add('hidden');
+        }
+
+        /**
+         * แสดง/ซ่อนสถานะกำลังโหลดข้อมูล
+         */
+        function setLoading(isLoading) {
+            const el = document.getElementById('loadingIndicator');
+            if (isLoading) {
+                el.classList.remove('hidden');
+            } else {
+                el.classList.add('hidden');
+            }
+        }
+
+        /**
+         * โหลดข้อมูลทั้งหมด (รองรับทั้งโหมดทดลองและโหมดออนไลน์ Supabase)
+         */
+        async function fetchJobs(silent = false) {
+            if (!isSupabaseConfigured) {
+                // โหมดทดลองใช้ (LocalStorage)
+                try {
+                    const stored = localStorage.getItem(DEMO_STORAGE_KEY);
+                    if (stored) {
+                        allJobs = JSON.parse(stored);
+                    } else {
+                        allJobs = getSampleRecords(true);
+                        saveDemoData();
+                    }
+                } catch (err) {
+                    console.error('LocalStorage error:', err);
+                    allJobs = getSampleRecords(true);
+                }
+                renderTable();
+                return;
+            }
+
+            // โหมดออนไลน์ (Supabase)
+            if (!silent) setLoading(true);
+            try {
+                const { data, error } = await supabaseClient
+                    .from(TABLE_NAME)
+                    .select('*')
+                    .order('log_date', { ascending: false })
+                    .order('log_time', { ascending: false })
+                    .order('id', { ascending: false });
+
+                if (error) throw error;
+
+                hideConnectionError();
+                allJobs = data || [];
+                renderTable();
+            } catch (err) {
+                console.error('Supabase fetch error:', err);
+                showConnectionError(err.message || String(err));
+                showToast('เชื่อมต่อ Supabase ไม่สำเร็จ กรุณาตรวจสอบการตั้งค่า', 'error');
+            } finally {
+                if (!silent) setLoading(false);
+            }
+        }
+
+        /**
+         * บันทึกข้อมูลลง LocalStorage (เฉพาะโหมดทดลองใช้)
+         */
+        function saveDemoData() {
+            try {
+                localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(allJobs));
+            } catch (err) {
+                console.error('Save Demo error:', err);
+            }
+        }
+
+        /**
+         * เปิดการเชื่อมต่อ Supabase Real-time เพื่อซิงค์ข้อมูลอัตโนมัติเมื่อคนอื่นแก้ไข
+         */
+        function subscribeRealtime() {
+            if (!isSupabaseConfigured || !supabaseClient) return;
+
+            supabaseClient
+                .channel('maintenance-changes')
+                .on(
+                    'postgres_changes',
+                    { event: '*', schema: 'public', table: 'maintenance_logs' },
+                    (payload) => {
+                        console.log('Realtime update received:', payload.eventType);
+                        fetchJobs(true);
+
+                        // แจ้งเตือนเฉพาะกรณีที่มีผู้ใช้งานเครื่องอื่นมาแก้ไขข้อมูล
+                        if (Date.now() - lastLocalMutationTime > 1500) {
+                            showToast('ข้อมูลอัปเดตอัตโนมัติจากผู้ใช้งานอื่น (Real-time)', 'info');
+                        }
+                    }
+                )
+                .subscribe();
+        }
+
+        /**
+         * เพิ่มข้อมูลตัวอย่าง 4 รายการลงฐานข้อมูล Supabase (เมื่อฐานข้อมูลยังว่าง)
+         */
+        async function insertSampleDataToSupabase() {
+            const btn = document.getElementById('seedDataBtn');
+            if (btn) btn.disabled = true;
+
+            if (!isSupabaseConfigured) {
+                allJobs = getSampleRecords(true);
+                saveDemoData();
+                renderTable();
+                showToast('เพิ่มข้อมูลตัวอย่าง 4 รายการเรียบร้อยแล้ว');
+                if (btn) btn.disabled = false;
+                return;
+            }
+
+            setLoading(true);
+            try {
+                lastLocalMutationTime = Date.now();
+                const samples = getSampleRecords(false);
+                const { error } = await supabaseClient
+                    .from(TABLE_NAME)
+                    .insert(samples);
+
+                if (error) throw error;
+
+                hideConnectionError();
+                await fetchJobs(true);
+                showToast('เพิ่มข้อมูลตัวอย่าง 4 รายการลง Supabase เรียบร้อยแล้ว');
+            } catch (err) {
+                console.error('Seed data error:', err);
+                showConnectionError(err.message || String(err));
+                showToast('ไม่สามารถเพิ่มข้อมูลตัวอย่างได้', 'error');
+            } finally {
+                setLoading(false);
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        /**
+         * คืนค่ารายการที่ผ่านเงื่อนไขการค้นหาและตัวกรอง
+         */
+        function getFilteredJobs() {
+            const keyword = document.getElementById('searchInput').value.trim().toLowerCase();
+            const filterDate = document.getElementById('filterDate').value;
+            const filterStatus = document.getElementById('filterStatus').value;
+            const filterWorkType = document.getElementById('filterWorkType').value;
+
+            return allJobs.filter(job => {
+                const matchKeyword = !keyword ||
+                    (job.machine && job.machine.toLowerCase().includes(keyword)) ||
+                    (job.department && job.department.toLowerCase().includes(keyword)) ||
+                    (job.issue && job.issue.toLowerCase().includes(keyword)) ||
+                    (job.action_taken && job.action_taken.toLowerCase().includes(keyword)) ||
+                    (job.technician && job.technician.toLowerCase().includes(keyword));
+
+                const matchDate = !filterDate || job.log_date === filterDate;
+                const matchStatus = !filterStatus || job.status === filterStatus;
+                const matchType = !filterWorkType || job.work_type === filterWorkType;
+
+                return matchKeyword && matchDate && matchStatus && matchType;
+            }).sort((a, b) => {
+                const dtA = `${a.log_date || ''} ${a.log_time || ''}`;
+                const dtB = `${b.log_date || ''} ${b.log_time || ''}`;
+                if (dtB !== dtA) return dtB.localeCompare(dtA);
+                return Number(b.id) - Number(a.id);
+            });
+        }
+
+        /**
+         * อัปเดตตัวเลขแดชบอร์ดสรุปภาพรวม
+         */
+        function updateDashboard(jobs) {
+            const total = jobs.length;
+            const pending = jobs.filter(j => j.status === 'รอดำเนินการ').length;
+            const inProgress = jobs.filter(j => j.status === 'กำลังดำเนินการ').length;
+            const completed = jobs.filter(j => j.status === 'เสร็จสิ้น').length;
+            const totalMins = jobs.reduce((sum, j) => sum + (parseInt(j.duration_mins, 10) || 0), 0);
+
+            const hours = Math.floor(totalMins / 60);
+            const mins = totalMins % 60;
+
+            document.getElementById('statTotal').textContent = total.toLocaleString();
+            document.getElementById('statPending').textContent = pending.toLocaleString();
+            document.getElementById('statInProgress').textContent = inProgress.toLocaleString();
+            document.getElementById('statCompleted').textContent = completed.toLocaleString();
+            document.getElementById('statTotalMins').textContent = `${totalMins.toLocaleString()} นาที`;
+            document.getElementById('statTotalHours').textContent = `(${hours} ชม. ${mins} นาที)`;
+        }
+
+        /**
+         * คืนค่า HTML ป้ายประเภทงานพร้อมสีแยกตามชนิด
+         */
+        function getWorkTypeBadge(workType) {
+            let classes = 'bg-slate-100 text-slate-700 border-slate-200';
+            if (workType === 'ซ่อมฉุกเฉิน (CM)') {
+                classes = 'bg-rose-50 text-rose-700 border-rose-200';
+            } else if (workType === 'บำรุงรักษาเชิงป้องกัน (PM)') {
+                classes = 'bg-sky-50 text-sky-700 border-sky-200';
+            } else if (workType === 'ตรวจเช็กประจำวัน') {
+                classes = 'bg-teal-50 text-teal-700 border-teal-200';
+            } else if (workType === 'ปรับตั้ง/สอบเทียบ') {
+                classes = 'bg-violet-50 text-violet-700 border-violet-200';
+            }
+            return `<span class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium border print-badge ${classes}">${escapeHTML(workType)}</span>`;
+        }
+
+        /**
+         * คืนค่าสีสำหรับ Dropdown เปลี่ยนสถานะในตาราง
+         */
+        function getStatusSelectClass(status) {
+            if (status === 'เสร็จสิ้น') {
+                return 'bg-emerald-50 text-emerald-700 border-emerald-200 font-medium';
+            } else if (status === 'กำลังดำเนินการ') {
+                return 'bg-indigo-50 text-indigo-700 border-indigo-200 font-medium';
+            }
+            return 'bg-amber-50 text-amber-700 border-amber-200 font-medium';
+        }
+
+        /**
+         * แสดงผลข้อมูลในตาราง
+         */
+        function renderTable() {
+            const filteredJobs = getFilteredJobs();
+            updateDashboard(filteredJobs);
+
+            const tbody = document.getElementById('tableBody');
+            const emptyState = document.getElementById('emptyState');
+            const emptyTitle = document.getElementById('emptyTitle');
+            const emptyDesc = document.getElementById('emptyDesc');
+            const seedContainer = document.getElementById('seedDataContainer');
+            const countLabel = document.getElementById('recordCountLabel');
+
+            countLabel.textContent = `แสดง ${filteredJobs.length.toLocaleString()} รายการ`;
+
+            if (filteredJobs.length === 0) {
+                tbody.innerHTML = '';
+                emptyState.classList.remove('hidden');
+
+                if (allJobs.length === 0) {
+                    emptyTitle.textContent = 'ยังไม่มีข้อมูลงานซ่อมบำรุงในระบบ';
+                    emptyDesc.textContent = isSupabaseConfigured
+                        ? 'ฐานข้อมูลออนไลน์ของคุณพร้อมใช้งานแล้ว สามารถกดบันทึกงานใหม่ หรือเพิ่มข้อมูลตัวอย่างเพื่อทดสอบได้ทันที'
+                        : 'กดปุ่ม "+ บันทึกงานใหม่" หรือเพิ่มข้อมูลตัวอย่างเพื่อทดสอบการใช้งาน';
+                    seedContainer.classList.remove('hidden');
+                } else {
+                    emptyTitle.textContent = 'ไม่พบรายการที่ตรงกับเงื่อนไขการค้นหา';
+                    emptyDesc.textContent = 'ลองเปลี่ยนคำค้นหา หรือกดปุ่ม "ล้างตัวกรอง" เพื่อแสดงข้อมูลทั้งหมด';
+                    seedContainer.classList.add('hidden');
+                }
+                refreshIcons();
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+            tbody.innerHTML = filteredJobs.map(job => `
+                <tr class="hover:bg-slate-50/80 transition-colors">
+                    <!-- วันที่ / เวลา -->
+                    <td class="py-3.5 px-4 whitespace-nowrap align-top">
+                        <div class="font-medium text-slate-800">${formatThaiDate(job.log_date)}</div>
+                        <div class="text-xs text-slate-500 mt-0.5">${escapeHTML(job.log_time || '-')} น.</div>
+                    </td>
+
+                    <!-- เครื่องจักร / แผนก -->
+                    <td class="py-3.5 px-4 align-top">
+                        <div class="font-semibold text-slate-800">${escapeHTML(job.machine)}</div>
+                        <div class="text-xs text-slate-500 mt-1 flex items-center gap-1">
+                            <i data-lucide="map-pin" class="w-3.5 h-3.5 text-slate-400 no-print shrink-0"></i>
+                            <span>${escapeHTML(job.department)}</span>
+                        </div>
+                    </td>
+
+                    <!-- ประเภทงาน -->
+                    <td class="py-3.5 px-4 whitespace-nowrap align-top">
+                        ${getWorkTypeBadge(job.work_type)}
+                    </td>
+
+                    <!-- อาการที่พบ / การดำเนินการและอะไหล่ -->
+                    <td class="py-3.5 px-4 align-top max-w-md">
+                        <p class="text-slate-700 leading-relaxed">${escapeHTML(job.issue)}</p>
+                        ${job.action_taken ? `
+                            <div class="mt-2 text-xs text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                                <span class="font-semibold text-slate-700">การดำเนินการ/อะไหล่:</span> ${escapeHTML(job.action_taken)}
+                            </div>
+                        ` : ''}
+                    </td>
+
+                    <!-- ช่างผู้รับผิดชอบ -->
+                    <td class="py-3.5 px-4 whitespace-nowrap align-top">
+                        <div class="flex items-center gap-1.5 text-slate-700 font-medium">
+                            <i data-lucide="user" class="w-3.5 h-3.5 text-slate-400 no-print"></i>
+                            <span>${escapeHTML(job.technician)}</span>
+                        </div>
+                    </td>
+
+                    <!-- เวลาที่ใช้ซ่อม -->
+                    <td class="py-3.5 px-4 text-center whitespace-nowrap align-top">
+                        <span class="font-semibold text-slate-800">${parseInt(job.duration_mins, 10) || 0}</span>
+                        <span class="text-xs text-slate-400"> นาที</span>
+                    </td>
+
+                    <!-- สถานะ (Dropdown เปลี่ยนได้ทันที + ข้อความสำหรับพิมพ์) -->
+                    <td class="py-3.5 px-4 whitespace-nowrap align-top">
+                        <select onchange="quickChangeStatus(${Number(job.id)}, this.value)"
+                            class="no-print text-xs px-2.5 py-1.5 rounded-xl border outline-none cursor-pointer transition ${getStatusSelectClass(job.status)}">
+                            <option value="รอดำเนินการ" ${job.status === 'รอดำเนินการ' ? 'selected' : ''}>รอดำเนินการ</option>
+                            <option value="กำลังดำเนินการ" ${job.status === 'กำลังดำเนินการ' ? 'selected' : ''}>กำลังดำเนินการ</option>
+                            <option value="เสร็จสิ้น" ${job.status === 'เสร็จสิ้น' ? 'selected' : ''}>เสร็จสิ้น</option>
+                        </select>
+                        <span class="hidden print-inline font-medium">${escapeHTML(job.status)}</span>
+                    </td>
+
+                    <!-- ปุ่มจัดการ -->
+                    <td class="py-3.5 px-4 text-right whitespace-nowrap align-top no-print">
+                        <div class="inline-flex items-center gap-1">
+                            <button onclick="openModal(${Number(job.id)})" title="แก้ไข" class="p-2 text-blue-600 hover:bg-blue-50 rounded-xl transition">
+                                <i data-lucide="pencil" class="w-4 h-4"></i>
+                            </button>
+                            <button onclick="openDeleteModal(${Number(job.id)})" title="ลบ" class="p-2 text-red-600 hover:bg-red-50 rounded-xl transition">
+                                <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+            `).join('');
+
+            refreshIcons();
+        }
+
+        /**
+         * เปลี่ยนสถานะงานโดยตรงจาก Dropdown ในตาราง
+         */
+        async function quickChangeStatus(id, newStatus) {
+            if (!isSupabaseConfigured) {
+                const idx = allJobs.findIndex(j => Number(j.id) === Number(id));
+                if (idx !== -1) {
+                    allJobs[idx].status = newStatus;
+                    saveDemoData();
+                    renderTable();
+                    showToast(`เปลี่ยนสถานะเป็น "${newStatus}" เรียบร้อยแล้ว`);
+                }
+                return;
+            }
+
+            setLoading(true);
+            try {
+                lastLocalMutationTime = Date.now();
+                const { error } = await supabaseClient
+                    .from(TABLE_NAME)
+                    .update({ status: newStatus })
+                    .eq('id', id);
+
+                if (error) throw error;
+
+                // อัปเดตหน้าจอทันที
+                const idx = allJobs.findIndex(j => Number(j.id) === Number(id));
+                if (idx !== -1) allJobs[idx].status = newStatus;
+                renderTable();
+                showToast(`อัปเดตสถานะเป็น "${newStatus}" เรียบร้อยแล้ว`);
+            } catch (err) {
+                console.error('Quick status update error:', err);
+                showConnectionError(err.message || String(err));
+                showToast('อัปเดตสถานะไม่สำเร็จ', 'error');
+                await fetchJobs(true);
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        /**
+         * ล้างตัวกรองทั้งหมด
+         */
+        function resetFilters() {
+            document.getElementById('searchInput').value = '';
+            document.getElementById('filterDate').value = '';
+            document.getElementById('filterStatus').value = '';
+            document.getElementById('filterWorkType').value = '';
+            renderTable();
+            showToast('ล้างตัวกรองทั้งหมดแล้ว');
+        }
+
+        /**
+         * เปิด Modal บันทึกงานใหม่ หรือ แก้ไขงานเดิม
+         */
+        function openModal(id = null) {
+            const modal = document.getElementById('jobModal');
+            const form = document.getElementById('maintenanceForm');
+            const title = document.getElementById('modalTitle');
+
+            form.reset();
+
+            if (id !== null && id !== undefined) {
+                const job = allJobs.find(j => Number(j.id) === Number(id));
+                if (!job) return;
+
+                title.innerHTML = `<i data-lucide="pencil" class="w-5 h-5 text-blue-600"></i><span>แก้ไขข้อมูลงานซ่อมบำรุง</span>`;
+                document.getElementById('jobId').value = job.id;
+                document.getElementById('logDate').value = job.log_date || getTodayISO();
+                document.getElementById('logTime').value = job.log_time || getCurrentTime();
+                document.getElementById('machine').value = job.machine || '';
+                document.getElementById('department').value = job.department || '';
+                document.getElementById('workType').value = job.work_type || 'ซ่อมฉุกเฉิน (CM)';
+                document.getElementById('issue').value = job.issue || '';
+                document.getElementById('actionTaken').value = job.action_taken || '';
+                document.getElementById('technician').value = job.technician || '';
+                document.getElementById('durationMins').value = parseInt(job.duration_mins, 10) || 0;
+                document.getElementById('status').value = job.status || 'รอดำเนินการ';
+            } else {
+                title.innerHTML = `<i data-lucide="file-plus" class="w-5 h-5 text-blue-600"></i><span>บันทึกงานซ่อมบำรุงใหม่</span>`;
+                document.getElementById('jobId').value = '';
+                document.getElementById('logDate').value = getTodayISO();
+                document.getElementById('logTime').value = getCurrentTime();
+                document.getElementById('durationMins').value = 0;
+                document.getElementById('status').value = 'รอดำเนินการ';
+            }
+
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            refreshIcons();
+        }
+
+        /**
+         * ปิด Modal ฟอร์ม
+         */
+        function closeModal() {
+            const modal = document.getElementById('jobModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        /**
+         * จัดการการกดบันทึกฟอร์ม (เพิ่มใหม่ หรือ อัปเดต)
+         */
+        async function handleFormSubmit(event) {
+            event.preventDefault();
+
+            const saveBtn = document.getElementById('saveSubmitBtn');
+            saveBtn.disabled = true;
+
+            const editId = document.getElementById('jobId').value;
+            const payload = {
+                log_date: document.getElementById('logDate').value,
+                log_time: document.getElementById('logTime').value,
+                machine: document.getElementById('machine').value.trim(),
+                department: document.getElementById('department').value.trim(),
+                work_type: document.getElementById('workType').value,
+                issue: document.getElementById('issue').value.trim(),
+                action_taken: document.getElementById('actionTaken').value.trim(),
+                technician: document.getElementById('technician').value.trim(),
+                duration_mins: Math.max(0, parseInt(document.getElementById('durationMins').value, 10) || 0),
+                status: document.getElementById('status').value
+            };
+
+            try {
+                if (!isSupabaseConfigured) {
+                    // โหมดทดลองใช้ (LocalStorage)
+                    if (editId) {
+                        const idx = allJobs.findIndex(j => Number(j.id) === Number(editId));
+                        if (idx !== -1) {
+                            allJobs[idx] = { id: Number(editId), ...payload };
+                        }
+                        showToast('อัปเดตข้อมูลเรียบร้อยแล้ว');
+                    } else {
+                        const nextId = allJobs.length > 0 ? Math.max(...allJobs.map(j => Number(j.id) || 0)) + 1 : 1;
+                        allJobs.unshift({ id: nextId, ...payload });
+                        showToast('บันทึกงานซ่อมใหม่เรียบร้อยแล้ว');
+                    }
+                    saveDemoData();
+                    renderTable();
+                    closeModal();
+                } else {
+                    // โหมดออนไลน์ (Supabase)
+                    setLoading(true);
+                    lastLocalMutationTime = Date.now();
+
+                    if (editId) {
+                        const { error } = await supabaseClient
+                            .from(TABLE_NAME)
+                            .update(payload)
+                            .eq('id', Number(editId));
+                        if (error) throw error;
+                        showToast('อัปเดตข้อมูลบน Supabase เรียบร้อยแล้ว');
+                    } else {
+                        const { error } = await supabaseClient
+                            .from(TABLE_NAME)
+                            .insert([payload]);
+                        if (error) throw error;
+                        showToast('บันทึกงานซ่อมใหม่ลง Supabase เรียบร้อยแล้ว');
+                    }
+
+                    hideConnectionError();
+                    await fetchJobs(true);
+                    closeModal();
+                }
+            } catch (err) {
+                console.error('Save error:', err);
+                showConnectionError(err.message || String(err));
+                showToast('เกิดข้อผิดพลาดในการบันทึกข้อมูล', 'error');
+            } finally {
+                saveBtn.disabled = false;
+                setLoading(false);
+            }
+        }
+
+        /**
+         * เปิด Modal ยืนยันการลบ
+         */
+        function openDeleteModal(id) {
+            const job = allJobs.find(j => Number(j.id) === Number(id));
+            if (!job) return;
+
+            deleteTargetId = Number(id);
+            document.getElementById('deleteModalText').textContent =
+                `คุณต้องการลบรายการของ "${job.machine}" วันที่ ${formatThaiDate(job.log_date)} ใช่หรือไม่? ข้อมูลที่ลบจะไม่สามารถกู้คืนได้`;
+
+            const modal = document.getElementById('deleteModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        /**
+         * ปิด Modal ยืนยันการลบ
+         */
+        function closeDeleteModal() {
+            deleteTargetId = null;
+            const modal = document.getElementById('deleteModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        /**
+         * ยืนยันการลบรายการ
+         */
+        async function confirmDelete() {
+            if (deleteTargetId === null) return;
+
+            const btn = document.getElementById('confirmDeleteBtn');
+            btn.disabled = true;
+
+            try {
+                if (!isSupabaseConfigured) {
+                    allJobs = allJobs.filter(j => Number(j.id) !== Number(deleteTargetId));
+                    saveDemoData();
+                    renderTable();
+                    showToast('ลบรายการเรียบร้อยแล้ว');
+                } else {
+                    setLoading(true);
+                    lastLocalMutationTime = Date.now();
+                    const { error } = await supabaseClient
+                        .from(TABLE_NAME)
+                        .delete()
+                        .eq('id', deleteTargetId);
+
+                    if (error) throw error;
+
+                    allJobs = allJobs.filter(j => Number(j.id) !== Number(deleteTargetId));
+                    renderTable();
+                    showToast('ลบรายการออกจากฐานข้อมูลเรียบร้อยแล้ว');
+                }
+                closeDeleteModal();
+            } catch (err) {
+                console.error('Delete error:', err);
+                showConnectionError(err.message || String(err));
+                showToast('ไม่สามารถลบรายการได้', 'error');
+            } finally {
+                btn.disabled = false;
+                setLoading(false);
+            }
+        }
+
+        /**
+         * ส่งออกข้อมูลเป็นไฟล์ CSV พร้อม UTF-8 BOM (\uFEFF) สำหรับเปิดใน Excel ภาษาไทยไม่เพี้ยน
+         */
+        function exportToCSV() {
+            const jobsToExport = getFilteredJobs();
+            if (jobsToExport.length === 0) {
+                showToast('ไม่มีข้อมูลสำหรับส่งออก', 'error');
+                return;
+            }
+
+            const headers = [
+                'รหัสอ้างอิง',
+                'วันที่',
+                'เวลา',
+                'ชื่อเครื่องจักร/อุปกรณ์',
+                'แผนก/พื้นที่',
+                'ประเภทงาน',
+                'อาการที่พบ/รายละเอียดงาน',
+                'การดำเนินการ/อะไหล่ที่ใช้',
+                'ช่างผู้รับผิดชอบ',
+                'เวลาที่ใช้ซ่อม (นาที)',
+                'สถานะ'
+            ];
+
+            const csvEscape = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+
+            const rows = jobsToExport.map(j => [
+                j.id,
+                j.log_date,
+                j.log_time,
+                j.machine,
+                j.department,
+                j.work_type,
+                j.issue,
+                j.action_taken,
+                j.technician,
+                j.duration_mins,
+                j.status
+            ].map(csvEscape).join(','));
+
+            const csvContent = '\uFEFF' + [headers.map(csvEscape).join(','), ...rows].join('\r\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+
+            const link = document.createElement('a');
+            link.href = url;
+            link.setAttribute('download', `maintenance_logs_${getTodayISO()}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            showToast(`ส่งออกไฟล์ CSV (${jobsToExport.length} รายการ) เรียบร้อยแล้ว`);
+        }
+
+        /**
+         * เตรียมข้อมูลหัวกระดาษแล้วสั่งพิมพ์รายงาน
+         */
+        function printReport() {
+            const filteredJobs = getFilteredJobs();
+            const now = new Date();
+            const printTimeStr = now.toLocaleDateString('th-TH', {
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+
+            const total = filteredJobs.length;
+            const completed = filteredJobs.filter(j => j.status === 'เสร็จสิ้น').length;
+            const totalMins = filteredJobs.reduce((sum, j) => sum + (parseInt(j.duration_mins, 10) || 0), 0);
+
+            document.getElementById('printMetaDate').textContent = `พิมพ์รายงานเมื่อ: ${printTimeStr} น.`;
+            document.getElementById('printMetaSummary').innerHTML = `
+                <span>จำนวนงานทั้งหมด: ${total} รายการ</span>
+                <span>•</span>
+                <span>เสร็จสิ้น: ${completed} รายการ</span>
+                <span>•</span>
+                <span>เวลารวมที่ใช้ซ่อม: ${totalMins.toLocaleString()} นาที (${Math.floor(totalMins / 60)} ชม. ${totalMins % 60} นาที)</span>
+            `;
+
+            window.print();
+        }
+
+        /**
+         * แสดงข้อความแจ้งเตือนมุมขวาล่าง (Toast)
+         */
+        let toastTimer;
+        function showToast(message, type = 'success') {
+            const toast = document.getElementById('toast');
+            const msgEl = document.getElementById('toastMessage');
+            const iconEl = document.getElementById('toastIcon');
+
+            msgEl.textContent = message;
+            if (type === 'error') {
+                iconEl.setAttribute('data-lucide', 'alert-circle');
+                iconEl.className = 'w-5 h-5 text-red-400 shrink-0';
+            } else if (type === 'info') {
+                iconEl.setAttribute('data-lucide', 'refresh-cw');
+                iconEl.className = 'w-5 h-5 text-sky-400 shrink-0';
+            } else {
+                iconEl.setAttribute('data-lucide', 'check-circle');
+                iconEl.className = 'w-5 h-5 text-emerald-400 shrink-0';
+            }
+            refreshIcons();
+
+            toast.classList.remove('translate-y-24', 'opacity-0');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.classList.add('translate-y-24', 'opacity-0');
+            }, 3200);
+        }
+
+        /**
+         * เริ่มต้นการทำงานของแอปพลิเคชัน
+         */
+        window.addEventListener('DOMContentLoaded', async () => {
+            displayCurrentDate();
+
+            if (isSupabaseConfigured) {
+                document.getElementById('onlineBadge').classList.remove('hidden');
+                subscribeRealtime();
+            } else {
+                document.getElementById('demoBanner').classList.remove('hidden');
+                document.getElementById('demoBadge').classList.remove('hidden');
+            }
+
+            refreshIcons();
+            await fetchJobs();
+        });
+    </script>
+</body>
+</html>
